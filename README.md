@@ -90,8 +90,11 @@ symmetric tensor, xx xy xz yy yz zz): the snapshots are far sparser than the ste
 what is faster than them, `VelVV` does not. √(eᵀ VelVV e) is the RMS velocity
 along a direction e, √(tr VelVV) its magnitude. The three take 12 float32 per
 GLL node and snapshot, four times the displacement alone; `NODISP` on the
-`VTKWRITE` line leaves `Disp` out. The image builds SPEED's branch
-`vtkwrite-velocity`, which has these words, until they are in master.
+`VTKWRITE` line leaves `Disp` out. The image builds SPEED's branch `rialba`:
+master with `vtkwrite-velocity`, which has these words, and
+`sparse-point-loads`, which assembles the point loads from the non-zero
+entries of `Fel` (with the 498 train loads the dense loop over nodes and load
+functions took most of a step), until they are in master.
 
 The `surface` step of `post_case.sh` runs `surface.py` (log in `surface.log`): the fields on the free surface of the mesh, in
 `output/rialba/<run>/surface/` (`surface.xmf`, one grid per snapshot, and

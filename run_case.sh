@@ -166,7 +166,8 @@ mkdir -p "${run_dir}"
 # every file of the case but the meshes, which are linked: they can be large.
 # -xtype also takes the symlinks to files, which cp copies as files
 find "${case_dir}" -maxdepth 1 -xtype f ! -name '*.mesh' -exec cp {} "${run_dir}/" \;
-find "${case_dir}" -mindepth 1 -maxdepth 1 -type d -exec cp -r {} "${run_dir}/" \;
+# folders too, and through symlinks (a test case linking the loads of another): their contents, not the links
+find "${case_dir}" -mindepth 1 -maxdepth 1 -xtype d -exec cp -rL {} "${run_dir}/" \;
 ln -s "${mesh}" "${run_dir}/${gridfile}.mesh"
 cd "${run_dir}"
 mkdir -p VTKOUT POST-PROC ${mpifile:+"${mpifile}"} ${monfile:+"${monfile}"}
