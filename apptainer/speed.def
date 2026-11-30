@@ -17,7 +17,9 @@ From: rockylinux:9
 # The image is built from the branch rialba, master with two changes under
 # review: the point loads assembled from the non-zero entries of Fel
 # (sparse-point-loads: with the 498 train loads the dense loop took most of a
-# step), and two more words on the VTKWRITE line (vtkwrite-velocity), XDMF only: VELOCITY writes Vel, the velocity at
+# step), the XDMF fields written by all the ranks with MPI-IO instead of
+# gathered on rank 0 (vtkwrite-mpiio, the same files), and two more words on
+# the VTKWRITE line (vtkwrite-velocity), XDMF only: VELOCITY writes Vel, the velocity at
 # the snapshot's step; VELVV writes VelVV, the mean of v v^T over the steps
 # since the previous snapshot (xx xy xz yy yz zz), whatever is faster than the
 # snapshots included; NODISP leaves the displacement out.

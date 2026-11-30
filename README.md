@@ -94,7 +94,11 @@ GLL node and snapshot, four times the displacement alone; `NODISP` on the
 master with `vtkwrite-velocity`, which has these words, and
 `sparse-point-loads`, which assembles the point loads from the non-zero
 entries of `Fel` (with the 498 train loads the dense loop over nodes and load
-functions took most of a step), until they are in master.
+functions took most of a step), and `vtkwrite-mpiio`, which writes the fields
+of each snapshot from all the ranks with MPI-IO instead of gathering them on
+rank 0 (the same files; the time of each snapshot in `speed.out`), until they
+are in master. `cases/rialba_ttb_nb_scaling` measures the step and the output
+of the typical run in a few thousand steps.
 
 The `surface` step of `post_case.sh` runs `surface.py` (log in `surface.log`): the fields on the free surface of the mesh, in
 `output/rialba/<run>/surface/` (`surface.xmf`, one grid per snapshot, and
