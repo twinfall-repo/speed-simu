@@ -143,12 +143,14 @@ SPEED_NODES=1 SPEED_WALLTIME=04:00:00 apptainer/submit_slurm.sh -- \
     python3 movie/speed_movie.py RUN_DIR SCENE_DIR OUT_DIR high
 ```
 
-Or at the end of the run itself, after `surface.py`: with `SPEED_MOVIE` the
-scene folder, relative to the repository, `run_case.sh` writes
-`RUN_DIR/movie/speed_high_Disp_x.mp4` (log in `movie.log`):
+Or as a step of the run's post-processing, `movie:FIELD` of `post_case.sh`,
+in the one-node job after SPEED's: `RUN_DIR/movie_FIELD/speed_high_FIELD.mp4`
+(log in `movie_FIELD.log`), the scene `SPEED_MOVIE` (default `scene`, relative
+to the repository). Each movie takes hours: give that job the walltime.
 
 ```bash
-SPEED_MOVIE=scene SPEED_NODES=20 apptainer/submit_slurm.sh -- bash run_case.sh cases/rialba_ttb_nb
+SPEED_NODES=20 SPEED_POST="monitors surface movie:Vel_x movie:Vel_z" SPEED_POST_WALLTIME=24:00:00 \
+    apptainer/submit_slurm.sh -o $CINECA_SCRATCH/speed_runs -- bash run_case.sh cases/rialba_ttb_nb
 ```
 
 ## Still to do

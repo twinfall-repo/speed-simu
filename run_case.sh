@@ -34,16 +34,16 @@
 # output/<case>/<run>, with the mesh linked as <GRIDFILE>.mesh, and SPEED runs
 # there. <run> is the PBS or SLURM job id when there is one, the time otherwise. The
 # run folder holds run_info.txt (what was run, on what, with which SPEED),
-# speed.out (SPEED's own output) and the results, and ends up archived in
-# output/<case>/<run>.tar.zst, a single file to copy off the cluster
-# (tar -I zstd -xf to unpack). zstd runs on all the cores the run had: gzip,
-# on one core, took longer than SPEED itself on the binary VTK output.
+# speed.out (SPEED's own output) and the results. Post-processing (monitors,
+# surface fields, movies, the archive output/<case>/<run>.tar.zst) is
+# post_case.sh's: run here after SPEED when SPEED_POST lists its steps, or in a
+# job of its own (apptainer/submit_slurm.sh with SPEED_POST).
 # In a PBS or SLURM job SPEED runs on the nodes of the job, SPEED_HOSTS, with orted
 # started on the other nodes by SPEED_LAUNCH_AGENT (both from apptainer/shell.sh).
 # SPEED_THREADS (default 1) is the OpenMP threads of each MPI process.
 # The format of the VTKWRITE output is on its line of SPEED.input, e.g.
 # VTKWRITE T 100 XDMF NOSTRAIN VELOCITY VELVV (see apptainer/speed.def).
-# SPEED_MOVIE, a scene folder (see movie/README.md), makes the movie too, in movie/.
+# SPEED_POST, steps of post_case.sh (e.g. "monitors surface archive"), runs them after SPEED.
 
 set -euo pipefail
 
@@ -246,61 +246,14 @@ if [ "${status}" -ne 0 ]; then
     tail -n 30 speed.out >&2
 fi
 
-# the monitored points, one text file each, so that the archive carries them
-if [ -d MONITOR ]; then
-    if python3 -c 'import numpy' 2>/dev/null; then
-        # a failure here is reported, never fatal: the archive must still be made
-        if out=$(python3 "${here}/monitors.py" "${run_dir}" 2>&1); then
-            echo "monitors:  $(grep -c '^wrote' <<< "${out}") points in ${run_dir}/monitors" \
-                "$(grep -o 'MISSING.*' <<< "${out}" || true)" | tee -a run_info.txt
-        else
-            echo "monitors:  FAILED, last lines of monitors.py:" | tee -a run_info.txt >&2
-            tail -n 5 <<< "${out}" | tee -a run_info.txt >&2
-        fi
-    else
-        echo "monitors:  NOT GATHERED, no python3 with numpy in the image (rebuild it);" \
-            "run monitors.py on ${run_dir} later" | tee -a run_info.txt >&2
-    fi
+# post-processing (monitors, surface fields, movies, archive) is post_case.sh's:
+# here only when SPEED_POST lists its steps (apptainer/submit_slurm.sh keeps it
+# for a one-node job of its own after this one)
+if [ -n "${SPEED_POST:-}" ]; then
+    # shellcheck disable=SC2086
+    bash "${here}/post_case.sh" "${run_dir}" ${SPEED_POST} || true
+else
+    echo "post:      not here; bash post_case.sh ${run_dir} [monitors] [surface] [movie:FIELD] [archive]" \
+        | tee -a run_info.txt
 fi
-
-# the fields on the free surface: the displacement, the velocity in the
-# railway's frame and normal to the towers' fractures; its log is surface.log
-if [ -f VTKOUT/SPEED.xmf ]; then
-    # a failure here is reported, never fatal: the archive must still be made
-    if python3 "${here}/surface.py" "${run_dir}" > surface.log 2>&1; then
-        echo "surface:   ${run_dir}/surface/surface.xmf and maps.xmf; $(grep -m1 'free surface:' surface.log | cut -c11-)" \
-            | tee -a run_info.txt
-        grep 'over the run:' surface.log | cut -c11- | sed 's/^/           /' | tee -a run_info.txt || true
-    else
-        echo "surface:   FAILED, last lines of surface.log:" | tee -a run_info.txt >&2
-        tail -n 5 surface.log | tee -a run_info.txt >&2
-    fi
-fi
-
-# the movie of movie/speed_movie.py, only when SPEED_MOVIE names the scene
-# (relative to the repository); its log is movie.log
-if [ -n "${SPEED_MOVIE:-}" ]; then
-    scene="${SPEED_MOVIE}"
-    [[ "${scene}" = /* ]] || scene="${here}/${scene}"
-    started=$(date +%s)
-    if [ -d surface ] && python3 "${here}/movie/speed_movie.py" "${run_dir}" "${scene}" "${run_dir}/movie" high > movie.log 2>&1; then
-        echo "movie:     ${run_dir}/movie/speed_high_Disp_x.mp4 ($(du -h movie/speed_high_Disp_x.mp4 | cut -f1)," \
-            "$(( $(date +%s) - started ))s), scene ${scene}" | tee -a run_info.txt
-        rm -r movie/frames
-    else
-        echo "movie:     FAILED (scene ${scene}, surface/ $([ -d surface ] && echo there || echo missing))," \
-            "last lines of movie.log:" | tee -a run_info.txt >&2
-        tail -n 5 movie.log 2>/dev/null | tee -a run_info.txt >&2
-    fi
-fi
-
-# also after a failure: what SPEED did write is what tells why
-archive="${run_dir}.tar.zst"
-started=$(date +%s)
-tar -I 'zstd -T0' -cf "${archive}" -C "$(dirname "${run_dir}")" "${run_id}"
-size=$(du -sk "${run_dir}" | cut -f1)
-packed=$(du -k "${archive}" | cut -f1)
-echo "archive:   ${archive} ($(du -h "${archive}" | cut -f1) from $(du -sh "${run_dir}" | cut -f1)," \
-    "ratio $(awk -v a="${size}" -v b="${packed}" 'BEGIN { printf "%.2f", a / b }')," \
-    "$(( $(date +%s) - started ))s)" | tee -a run_info.txt
 exit "${status}"

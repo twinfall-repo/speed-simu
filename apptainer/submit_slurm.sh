@@ -20,6 +20,12 @@
 #                  time, queue wait, cores, peak memory, core hours, budget, SPEED's
 #                  progress and rate, where the results are and the scp to fetch them);
 #                  SLURM's own mail only if the job fails or hits the walltime
+# SPEED_POST       steps of post_case.sh (e.g. "monitors surface archive"): for a
+#                  command running run_case.sh, a second job on one node runs
+#                  them on the run folder once this one ends (--dependency
+#                  afterany: also after the walltime), so that this job's nodes
+#                  are not held for single-node work; its log is <name>-post.<jobid>.log
+# SPEED_POST_WALLTIME  walltime of that job (default 08:00:00)
 # APPTAINER_BIN    container runtime (default singularity)
 # SPEED_IMAGE      the image (default apptainer/speed.sif)
 # On more nodes mpirun in the container reaches the others by ssh, with the
@@ -59,10 +65,14 @@ echo "resources: nodes=${nodes}, processes per node=${per_node}, in all processe
     "threads=${SPEED_THREADS}, runtime=${APPTAINER_BIN}"
 echo "mail: ${SPEED_MAIL:-none}"
 
+# post-processing apart: not in this job's environment, but in a job of its own below
+post_steps="${SPEED_POST:-}"
+unset SPEED_POST
+
 # The job: the command in the background, the memory of its process tree on
 # the first node sampled every 30 s, then the summary. SIGTERM (walltime,
 # scancel) still writes it: SLURM waits a little before killing for good.
-sbatch --job-name "${name}" --account "${SPEED_ACCOUNT:-pMI25_DMAT}" \
+jobid=$(sbatch --parsable --job-name "${name}" --account "${SPEED_ACCOUNT:-pMI25_DMAT}" \
     --partition "${SPEED_PARTITION:-g100_usr_prod}" ${qos[@]+"${qos[@]}"} ${mail[@]+"${mail[@]}"} \
     --nodes "${nodes}" --ntasks-per-node "${per_node}" --cpus-per-task "${SPEED_THREADS}" \
     --exclusive --mem 0 --time "${SPEED_WALLTIME:-24:00:00}" \
@@ -90,3 +100,30 @@ wait \$run_pid || status=\$?
 $(printf '%q' "${here}/job_summary.sh") "\$status" "\$start" "\$peak" "\$log" "\$note"
 exit \$status
 EOF
+)
+echo "Submitted batch job ${jobid}"
+
+# the post-processing job, on one node once this one ends, on the run folder
+# run_case.sh makes: output/<case>/<jobid>, as seen in the container
+if [ -n "${post_steps}" ]; then
+    options=()
+    command=("$@")
+    while [ ${#command[@]} -gt 0 ]; do
+        case "${command[0]}" in
+            -i|--image|-o|--output|-d|--data|-b|--bind|-a|--apptainer)
+                options+=("${command[@]:0:2}"); command=("${command[@]:2}") ;;
+            --) command=("${command[@]:1}"); break ;;
+            *)  break ;;
+        esac
+    done
+    if [[ " ${command[*]} " != *"run_case.sh "* ]]; then
+        echo "SPEED_POST ignored: the command does not run run_case.sh" >&2
+        exit 1
+    fi
+    case_name=$(basename "${command[${#command[@]}-1]%/}")
+    echo "post-processing: ${post_steps} on output/${case_name}/${jobid}, in a one-node job after ${jobid}"
+    # shellcheck disable=SC2086
+    SBATCH_DEPENDENCY="afterany:${jobid}" SPEED_NODES=1 SPEED_NAME="${name}-post" \
+        SPEED_WALLTIME="${SPEED_POST_WALLTIME:-08:00:00}" SPEED_NP= \
+        "${BASH_SOURCE[0]}" ${options[@]+"${options[@]}"} -- bash post_case.sh "output/${case_name}/${jobid}" ${post_steps}
+fi
