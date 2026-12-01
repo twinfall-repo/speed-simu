@@ -3,10 +3,12 @@ under the towers as in the loads, a component of the displacement or of
 the velocity spreads over the orthophoto, and the towers' monitored points
 move in a plot below:
 
-    python movie/speed_movie.py RUN_DIR SCENE_DIR OUT_DIR low|high [FIELD] [log] [FRAME ...]
+    python movie/speed_movie.py RUN_DIR SCENE_DIR OUT_DIR low|high [FIELD] [log] [train] [FRAME ...]
 
 FIELD is Disp_x (the default), Disp_y, Disp_z, Vel_x, Vel_y or Vel_z, read
 from SPEED's own output in RUN_DIR/VTKOUT on the free surface of surface.py.
+With train, the same movie without the field on the terrain and its colour
+bar: the train on the orthophoto, the plot of FIELD at the towers below.
 RUN_DIR is a run of run_case.sh with monitors.py's output (RUN_DIR/monitors) and
 the case's files (its .mate, with the PLOZ and FUNC lines of the loads, and
 the load files they name). SCENE_DIR is dtm_voxelization's output of the
@@ -41,7 +43,7 @@ case (output/rialba), as for movie.py.
 The movie runs SLOW times slower than the simulated time; the field is
 interpolated linearly between snapshots. low is 960 x 540 at 12 frames a
 second, high 1920 x 1080 at 30. Frames go to OUT_DIR/frames, ffmpeg makes
-OUT_DIR/speed_<quality>_<FIELD>.mp4; given FRAME numbers, only those, no video.
+OUT_DIR/speed_<quality>_<FIELD>[_log][_train].mp4; given FRAME numbers, only those, no video.
 """
 
 import re
@@ -289,46 +291,9 @@ def monitors(run, column, label):
     return series, where
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) < 4 or argv[3] not in QUALITY:
-        raise SystemExit(__doc__)
-    run, scene_dir, out, quality = Path(argv[0]), Path(argv[1]), Path(argv[2]), argv[3]
-    logscale = "log" in argv[4:]
-    chosen = [a for a in argv[4:] if not a.isdigit() and a != "log"] or ["Disp_x"]
-    only = [int(f) for f in argv[4:] if f.isdigit()]
-    name, axis = chosen[0].split("_") if "_" in chosen[0] else (chosen[0], "")
-    if name not in FIELDS or axis not in ("x", "y", "z") or len(chosen) > 1:
-        raise SystemExit(f"field {' '.join(chosen)}: not one of Disp_x, ..., Vel_z\n{__doc__}")
-    component = "xyz".index(axis)
-    symbol_letter, unit, long_name = FIELDS[name]
-    label = f"{symbol_letter}_{axis}"
-    log(f"field {name}_{axis}: {label} ({unit}) of the {long_name}, from {run / 'VTKOUT'}")
-    (width, height), fps = QUALITY[quality]
-    frames_dir = out / "frames"
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    view_h = int(height * (1 - PLOT)) // 2 * 2
-    plot_h = height - view_h
-
-    snaps = surface.snapshots(run / "VTKOUT")
-    steps = np.array([st for st, _ in snaps])
-    times = np.array([t for _, t in snaps])
-    frame_t = np.arange(0, times[-1], 1 / (fps * SLOW))
-    log(f"{run}: {len(snaps)} snapshots to t {times[-1]:g} s; {quality} {width} x {height}, "
-        f"{len(frame_t)} frames at {fps} fps, {SLOW}x slower than the simulation")
-
-    track = np.loadtxt(scene_dir / "railway.csv")
-    s, path = track[:, 0], track[:, 1:4]
-    s0, speed = train_timing(run, s, path)
-    log(f"camera: follows the head to t {FOLLOW:g} s (s {s0:.0f} to {s0 + speed * FOLLOW:.0f} m), smoothed over "
-        f"{SMOOTH:g} s; {FAR:g} of the way to {CAMERA} from t {FOLLOW + 1:g} to {HOLD:g} s; all the way by t {HOLD + EASE:g} s")
-    cams, focals = cameras(path, s, s0, speed, frame_t, fps * SLOW)
-    if speed < 0:  # place() puts the cars behind the head towards smaller s: run along the reversed track
-        s_run, path_run, head = s[-1] - s[::-1], path[::-1], lambda t: s[-1] - (s0 + speed * t)
-    else:
-        s_run, path_run, head = s, path, lambda t: s0 + speed * t
-
-    # the field, from the free surface to the terrain
+def waves(run, plotter, terrain, steps, name, component, label, unit, logscale):
+    """The field on the terrain, added to plotter as a textured overlay: returns show(k, a), which sets
+    it between snapshots k and k + 1 (weight a of k + 1), and the colour scale's end."""
     vtk = run / "VTKOUT"
     ids_file = run / "surface" / "ids.bin"
     if ids_file.exists():  # surface.py's: the free surface's points among SPEED's
@@ -339,8 +304,6 @@ def main(argv=None):
     else:
         log(f"no {ids_file}: the free surface from the mesh, as surface.py does")
         ids, xyz, quads = surface.surface(vtk)
-    plotter = scene(scene_dir, (width, view_h))
-    terrain = plotter.meshes[0]
     # the SAMPLE raster: the terrain's 2 m lattice refined, a point (and a height) per node
     refine = int(round(np.log2(2.0 / SAMPLE)))
     fine = terrain.subdivide(refine, "linear") if refine > 0 else terrain
@@ -419,7 +382,60 @@ def main(argv=None):
     overlay.points[:, 2] += 0.5
     extent = (np.array(drawn[::-1]) - 1) * PIXEL
     overlay.active_texture_coordinates = (overlay.points[:, :2] - corner + PIXEL / 2) / (extent + PIXEL)
-    field_actor = plotter.add_mesh(overlay, texture=texture_of(field(steps[0])), ambient=0.6, diffuse=0.4)
+    actor = plotter.add_mesh(overlay, texture=texture_of(field(steps[0])), ambient=0.6, diffuse=0.4)
+
+    def show(k, a):
+        actor.texture = texture_of((1 - a) * field(steps[k]) + a * field(steps[k + 1]))
+
+    return show, clip
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) < 4 or argv[3] not in QUALITY:
+        raise SystemExit(__doc__)
+    run, scene_dir, out, quality = Path(argv[0]), Path(argv[1]), Path(argv[2]), argv[3]
+    logscale = "log" in argv[4:]
+    plain = "train" in argv[4:]
+    chosen = [a for a in argv[4:] if not a.isdigit() and a not in ("log", "train")] or ["Disp_x"]
+    only = [int(f) for f in argv[4:] if f.isdigit()]
+    name, axis = chosen[0].split("_") if "_" in chosen[0] else (chosen[0], "")
+    if name not in FIELDS or axis not in ("x", "y", "z") or len(chosen) > 1:
+        raise SystemExit(f"field {' '.join(chosen)}: not one of Disp_x, ..., Vel_z\n{__doc__}")
+    component = "xyz".index(axis)
+    symbol_letter, unit, long_name = FIELDS[name]
+    label = f"{symbol_letter}_{axis}"
+    log(f"field {name}_{axis}: {label} ({unit}) of the {long_name}, from {run / 'VTKOUT'}")
+    (width, height), fps = QUALITY[quality]
+    frames_dir = out / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    view_h = int(height * (1 - PLOT)) // 2 * 2
+    plot_h = height - view_h
+
+    snaps = surface.snapshots(run / "VTKOUT")
+    steps = np.array([st for st, _ in snaps])
+    times = np.array([t for _, t in snaps])
+    frame_t = np.arange(0, times[-1], 1 / (fps * SLOW))
+    log(f"{run}: {len(snaps)} snapshots to t {times[-1]:g} s; {quality} {width} x {height}, "
+        f"{len(frame_t)} frames at {fps} fps, {SLOW}x slower than the simulation")
+
+    track = np.loadtxt(scene_dir / "railway.csv")
+    s, path = track[:, 0], track[:, 1:4]
+    s0, speed = train_timing(run, s, path)
+    log(f"camera: follows the head to t {FOLLOW:g} s (s {s0:.0f} to {s0 + speed * FOLLOW:.0f} m), smoothed over "
+        f"{SMOOTH:g} s; {FAR:g} of the way to {CAMERA} from t {FOLLOW + 1:g} to {HOLD:g} s; all the way by t {HOLD + EASE:g} s")
+    cams, focals = cameras(path, s, s0, speed, frame_t, fps * SLOW)
+    if speed < 0:  # place() puts the cars behind the head towards smaller s: run along the reversed track
+        s_run, path_run, head = s[-1] - s[::-1], path[::-1], lambda t: s[-1] - (s0 + speed * t)
+    else:
+        s_run, path_run, head = s, path, lambda t: s0 + speed * t
+
+    plotter = scene(scene_dir, (width, view_h))
+    if plain:
+        show, clip = None, None
+        log(f"train only: no field on the terrain, no colour bar; the plot shows {label} at the towers")
+    else:
+        show, clip = waves(run, plotter, plotter.meshes[0], steps, name, component, label, unit, logscale)
     railway(plotter, scene_dir, track, (width, view_h))
     cars, texture = build()
     train = place(cars, path_run, s_run, head(0))
@@ -442,25 +458,26 @@ def main(argv=None):
     halo = [effects.withStroke(linewidth=0.12 * fs, foreground="black")]
     stamp = ax_view.text(0.012, 0.95, "", transform=ax_view.transAxes, va="top", color="white",
                          fontsize=1.2 * fs, path_effects=halo)
-    bar_ax = ax_view.inset_axes((0.62, 0.86, 0.34, 0.04))
-    bar = fig.colorbar(plt.cm.ScalarMappable(plt.Normalize(-1, 1), "RdBu_r"), cax=bar_ax,
-                       orientation="horizontal")
-    if logscale:
-        exponents = np.round(np.log10(clip)) - np.arange(DECADES + 1)
-        bar.set_ticks(np.concatenate([-np.linspace(1, 0, DECADES + 1), np.linspace(0, 1, DECADES + 1)[1:]]),
-                      labels=[f"$-10^{{{e:.0f}}}$" for e in exponents[:-1]] + [f"$\\pm 10^{{{exponents[-1]:.0f}}}$"]
-                      + [f"$10^{{{e:.0f}}}$" for e in exponents[::-1][1:]])
-    else:
-        e = np.floor(np.log10(clip))
-        bar.set_ticks([-1, -0.5, 0, 0.5, 1], labels=[f"${v * clip / 10**e:.2g}$" for v in (-1, -0.5, 0, 0.5, 1)])
-        bar.ax.text(1.0, -1.6, f"$\\times 10^{{{e:.0f}}}$", transform=bar.ax.transAxes, ha="right", va="top",
-                    color="white", path_effects=halo)
-    bar.ax.xaxis.set_tick_params(color="white", labelcolor="white")
-    bar.ax.xaxis.get_offset_text().set(color="white", path_effects=halo)
-    for tick in bar.ax.get_xticklabels():
-        tick.set_path_effects(halo)
-    bar.set_label(f"{symbol} ({unit})", color="white", path_effects=halo)
-    bar.ax.xaxis.set_label_position("top")
+    if not plain:  # the colour bar of the field on the terrain
+        bar_ax = ax_view.inset_axes((0.62, 0.86, 0.34, 0.04))
+        bar = fig.colorbar(plt.cm.ScalarMappable(plt.Normalize(-1, 1), "RdBu_r"), cax=bar_ax,
+                           orientation="horizontal")
+        if logscale:
+            exponents = np.round(np.log10(clip)) - np.arange(DECADES + 1)
+            bar.set_ticks(np.concatenate([-np.linspace(1, 0, DECADES + 1), np.linspace(0, 1, DECADES + 1)[1:]]),
+                          labels=[f"$-10^{{{e:.0f}}}$" for e in exponents[:-1]] + [f"$\\pm 10^{{{exponents[-1]:.0f}}}$"]
+                          + [f"$10^{{{e:.0f}}}$" for e in exponents[::-1][1:]])
+        else:
+            e = np.floor(np.log10(clip))
+            bar.set_ticks([-1, -0.5, 0, 0.5, 1], labels=[f"${v * clip / 10**e:.2g}$" for v in (-1, -0.5, 0, 0.5, 1)])
+            bar.ax.text(1.0, -1.6, f"$\\times 10^{{{e:.0f}}}$", transform=bar.ax.transAxes, ha="right", va="top",
+                        color="white", path_effects=halo)
+        bar.ax.xaxis.set_tick_params(color="white", labelcolor="white")
+        bar.ax.xaxis.get_offset_text().set(color="white", path_effects=halo)
+        for tick in bar.ax.get_xticklabels():
+            tick.set_path_effects(halo)
+        bar.set_label(f"{symbol} ({unit})", color="white", path_effects=halo)
+        bar.ax.xaxis.set_label_position("top")
     left, bottom, top = 5.5 * fs, 3.0 * fs, 1.8 * fs  # px round the plot: tick labels, axis labels, the 1e-6 above
     ax = fig.add_axes((left / width, bottom / height, 1 - 1.4 * left / width, (plot_h - bottom - top) / height))
     for (p, (t, v)), c in zip(series.items(), COLOURS):
@@ -477,7 +494,8 @@ def main(argv=None):
         t = frame_t[n]
         k = min(np.searchsorted(times, t, side="right") - 1, len(times) - 2)
         a = (t - times[k]) / (times[k + 1] - times[k])
-        field_actor.texture = texture_of((1 - a) * field(steps[k]) + a * field(steps[k + 1]))
+        if show:
+            show(k, a)
         train.points = place(cars, path_run, s_run, head(t)).points
         cam, focal = cams[n], focals[n]
         plotter.camera_position = [tuple(cam), tuple(focal), (0, 0, 1)]
@@ -500,7 +518,7 @@ def main(argv=None):
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     except ImportError:
         ffmpeg = "ffmpeg"
-    video = out / f"speed_{quality}_{name}_{axis}{'_log' if logscale else ''}.mp4"
+    video = out / f"speed_{quality}_{name}_{axis}{'_log' if logscale else ''}{'_train' if plain else ''}.mp4"
     command = [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps),
                "-i", str(frames_dir / "frame_%05d.png"), "-c:v", "libx264", "-crf", "18",
                "-pix_fmt", "yuv420p", str(video)]

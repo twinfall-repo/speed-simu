@@ -55,7 +55,7 @@ SPEED_NODES=20 SPEED_NAME=ttb_nb SPEED_POST="monitors surface archive" \
 ```
 
 `run_case.sh` runs SPEED only. Post-processing is `post_case.sh RUN_DIR
-[STEP ...]`, steps `monitors`, `surface`, `movie:FIELD` (any number) and
+[STEP ...]`, steps `monitors`, `surface`, `movie:FIELD` and `movie:FIELD:train` (any number) and
 `archive`, each timed in `run_info.txt`: with `SPEED_POST` listing them,
 `submit_slurm.sh` queues a second job on one node that runs them once SPEED's
 ends (`--dependency=afterany`, so also after the walltime, on what SPEED
