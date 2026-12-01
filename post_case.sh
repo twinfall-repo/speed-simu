@@ -10,8 +10,8 @@
 #   movie:FIELD    the movie of FIELD (Disp_x ... Vel_z, see movie/speed_movie.py), high
 #                  quality, in movie_FIELD/, log movie_FIELD.log; the scene is
 #                  SPEED_MOVIE (default scene), relative to the repository
-#   movie:FIELD:train  the same movie without the field on the terrain: the train,
-#                  and FIELD at the towers in the plot; in movie_FIELD_train/
+#   movie:train    the same movie with the train alone (no field, plot or
+#                  monitored points), in movie_train/
 #   archive        RUN_DIR packed in RUN_DIR.tar.zst, zstd on all the cores
 #
 # Each step appends a line to RUN_DIR/run_info.txt with what it made and how
@@ -26,7 +26,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [ $# -lt 1 ] || [ ! -d "$1" ]; then
-    echo "usage: bash post_case.sh RUN_DIR [monitors] [surface] [movie:FIELD[:train] ...] [archive]" >&2
+    echo "usage: bash post_case.sh RUN_DIR [monitors] [surface] [movie:FIELD|train ...] [archive]" >&2
     exit 1
 fi
 run_dir=$(cd "$1" && pwd)
@@ -64,21 +64,18 @@ for step in "${steps[@]}"; do
                 fail surface surface.log
             fi ;;
         movie:*)
-            spec=${step#movie:}  # FIELD or FIELD:train
-            field=${spec%%:*}
-            extra=()
-            [ "${spec}" != "${field}" ] && extra=("${spec#*:}")
+            field=${step#movie:}  # FIELD, or train: speed_movie.py takes either in that place
             scene="${SPEED_MOVIE:-scene}"
             [[ "${scene}" = /* ]] || scene="${here}/${scene}"
-            out="movie_${spec//:/_}"
+            out="movie_${field}"
             if python3 "${here}/movie/speed_movie.py" "${run_dir}" "${scene}" "${run_dir}/${out}" high "${field}" \
-                    "${extra[@]}" > "${out}.log" 2>&1; then
+                    > "${out}.log" 2>&1; then
                 video=$(ls "${out}"/speed_high_*.mp4)
                 echo "movie:     ${video} ($(du -h "${video}" | cut -f1), $(( $(date +%s) - started ))s), scene ${scene}" \
                     | tee -a run_info.txt
                 rm -r "${out}/frames"
             else
-                fail "movie ${spec}" "${out}.log"
+                fail "movie ${field}" "${out}.log"
             fi ;;
         archive)
             archive="${run_dir}.tar.zst"
@@ -92,7 +89,7 @@ for step in "${steps[@]}"; do
                 fail archive archive.log
             fi ;;
         *)
-            echo "post:      unknown step '${step}': monitors, surface, movie:FIELD[:train] or archive" | tee -a run_info.txt >&2
+            echo "post:      unknown step '${step}': monitors, surface, movie:FIELD, movie:train or archive" | tee -a run_info.txt >&2
             [ "${status}" -eq 0 ] && status=1 ;;
     esac
 done

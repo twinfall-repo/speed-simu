@@ -7,8 +7,9 @@ move in a plot below:
 
 FIELD is Disp_x (the default), Disp_y, Disp_z, Vel_x, Vel_y or Vel_z, read
 from SPEED's own output in RUN_DIR/VTKOUT on the free surface of surface.py.
-With train, the same movie without the field on the terrain and its colour
-bar: the train on the orthophoto, the plot of FIELD at the towers below.
+With train, the train alone: the same shots over the orthophoto over the
+whole frame, with no field, colour bar, plot or monitored points, and only
+the time and the train's speed written over it; FIELD is not used.
 RUN_DIR is a run of run_case.sh with monitors.py's output (RUN_DIR/monitors) and
 the case's files (its .mate, with the PLOZ and FUNC lines of the loads, and
 the load files they name). SCENE_DIR is dtm_voxelization's output of the
@@ -43,7 +44,8 @@ case (output/rialba), as for movie.py.
 The movie runs SLOW times slower than the simulated time; the field is
 interpolated linearly between snapshots. low is 960 x 540 at 12 frames a
 second, high 1920 x 1080 at 30. Frames go to OUT_DIR/frames, ffmpeg makes
-OUT_DIR/speed_<quality>_<FIELD>[_log][_train].mp4; given FRAME numbers, only those, no video.
+OUT_DIR/speed_<quality>_<FIELD>[_log].mp4 (with train speed_<quality>_train.mp4); given FRAME
+numbers, only those, no video.
 """
 
 import re
@@ -405,11 +407,14 @@ def main(argv=None):
     component = "xyz".index(axis)
     symbol_letter, unit, long_name = FIELDS[name]
     label = f"{symbol_letter}_{axis}"
-    log(f"field {name}_{axis}: {label} ({unit}) of the {long_name}, from {run / 'VTKOUT'}")
+    if plain:
+        log("train only: no field, colour bar, plot or monitored points; the view over the whole frame")
+    else:
+        log(f"field {name}_{axis}: {label} ({unit}) of the {long_name}, from {run / 'VTKOUT'}")
     (width, height), fps = QUALITY[quality]
     frames_dir = out / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    view_h = int(height * (1 - PLOT)) // 2 * 2
+    view_h = height if plain else int(height * (1 - PLOT)) // 2 * 2
     plot_h = height - view_h
 
     snaps = surface.snapshots(run / "VTKOUT")
@@ -431,18 +436,15 @@ def main(argv=None):
         s_run, path_run, head = s, path, lambda t: s0 + speed * t
 
     plotter = scene(scene_dir, (width, view_h))
-    if plain:
-        show, clip = None, None
-        log(f"train only: no field on the terrain, no colour bar; the plot shows {label} at the towers")
-    else:
-        show, clip = waves(run, plotter, plotter.meshes[0], steps, name, component, label, unit, logscale)
+    show, clip = (None, None) if plain else waves(run, plotter, plotter.meshes[0], steps, name, component, label, unit, logscale)
     railway(plotter, scene_dir, track, (width, view_h))
     cars, texture = build()
     train = place(cars, path_run, s_run, head(0))
     plotter.add_mesh(train, texture=texture, ambient=0.35, diffuse=0.7)
-    series, where = monitors(run, f"{symbol_letter}{axis}", label)
-    for p, c in zip(MONITORS, COLOURS):
-        plotter.add_mesh(pv.Sphere(radius=4.0, center=where[p]), color=c, ambient=0.6)
+    if not plain:
+        series, where = monitors(run, f"{symbol_letter}{axis}", label)
+        for p, c in zip(MONITORS, COLOURS):
+            plotter.add_mesh(pv.Sphere(radius=4.0, center=where[p]), color=c, ambient=0.6)
 
     # the frame, all in matplotlib: the view, its time and colour bar over it, the plot below
     fs = FONT * width / 1920
@@ -478,17 +480,19 @@ def main(argv=None):
             tick.set_path_effects(halo)
         bar.set_label(f"{symbol} ({unit})", color="white", path_effects=halo)
         bar.ax.xaxis.set_label_position("top")
-    left, bottom, top = 5.5 * fs, 3.0 * fs, 1.8 * fs  # px round the plot: tick labels, axis labels, the 1e-6 above
-    ax = fig.add_axes((left / width, bottom / height, 1 - 1.4 * left / width, (plot_h - bottom - top) / height))
-    for (p, (t, v)), c in zip(series.items(), COLOURS):
-        ax.plot(t, v, color=c, lw=1.5, label=f"point {p}")
-    cursor = ax.axvline(0, color="k", lw=1.2)
-    ax.set_xlim(0, times[-1])
-    ax.set_xlabel("$t$ (s)", labelpad=1)
-    ax.set_ylabel(f"{symbol} ({unit})")
-    ax.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
-    ax.legend(loc="upper right", ncol=len(MONITORS), framealpha=0.85, edgecolor="none")
-    ax.grid(alpha=0.3)
+    cursor = None
+    if not plain:  # the plot of the monitored points below
+        left, bottom, top = 5.5 * fs, 3.0 * fs, 1.8 * fs  # px round the plot: tick labels, axis labels, the 1e-6 above
+        ax = fig.add_axes((left / width, bottom / height, 1 - 1.4 * left / width, (plot_h - bottom - top) / height))
+        for (p, (t, v)), c in zip(series.items(), COLOURS):
+            ax.plot(t, v, color=c, lw=1.5, label=f"point {p}")
+        cursor = ax.axvline(0, color="k", lw=1.2)
+        ax.set_xlim(0, times[-1])
+        ax.set_xlabel("$t$ (s)", labelpad=1)
+        ax.set_ylabel(f"{symbol} ({unit})")
+        ax.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
+        ax.legend(loc="upper right", ncol=len(MONITORS), framealpha=0.85, edgecolor="none")
+        ax.grid(alpha=0.3)
 
     for n in only or range(len(frame_t)):
         t = frame_t[n]
@@ -502,8 +506,10 @@ def main(argv=None):
         plotter.camera.clipping_range = (5.0, 12000.0)  # the near plane far enough for the overlay, 0.5 m up, not to flicker
         plotter.render()
         image.set_data(plotter.screenshot(return_img=True)[:, :, :3])
-        stamp.set_text(f"$t = {t:.2f}$ s,  train at {abs(speed) * 3.6:.0f} km/h,  {symbol} of the {long_name}")
-        cursor.set_xdata([t, t])
+        stamp.set_text(f"$t = {t:.2f}$ s,  train at {abs(speed) * 3.6:.0f} km/h"
+                       + ("" if plain else f",  {symbol} of the {long_name}"))
+        if cursor:
+            cursor.set_xdata([t, t])
         fig.canvas.draw()
         Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[..., :3]).save(frames_dir / f"frame_{n:05d}.png")
         if only or n % 50 == 0:
@@ -518,7 +524,7 @@ def main(argv=None):
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     except ImportError:
         ffmpeg = "ffmpeg"
-    video = out / f"speed_{quality}_{name}_{axis}{'_log' if logscale else ''}{'_train' if plain else ''}.mp4"
+    video = out / (f"speed_{quality}_train.mp4" if plain else f"speed_{quality}_{name}_{axis}{'_log' if logscale else ''}.mp4")
     command = [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps),
                "-i", str(frames_dir / "frame_%05d.png"), "-c:v", "libx264", "-crf", "18",
                "-pix_fmt", "yuv420p", str(video)]

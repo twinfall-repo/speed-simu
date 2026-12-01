@@ -133,9 +133,10 @@ the field interpolated between snapshots. Constants at the top of the
 script: `MONITORS`, `CAMERA`, `SLOW`, `CLIP`, `DECADES` (with `log`), `SAMPLE`, `PIXEL`, `SMOOTHING`; the shots
 `FOLLOW`, `FAR`, `HOLD`, `EASE`, `SMOOTH`; `FONT` of the labels.
 
-With `train`, the same movie without the field on the terrain and its colour
-bar: the train under the towers, and `FIELD` at the towers in the plot. It
-skips the field's raster, so it takes a fraction of the time.
+With `train`, the train alone: the same shots over the whole frame, with no
+field, colour bar, plot or monitored points, and only the time and the
+train's speed written over it (`speed_<quality>_train.mp4`). It skips the
+field's raster, so it takes a fraction of the time.
 
 The solution is too heavy to bring home: render on the cluster, with the
 SPEED image (pyvista, matplotlib and ffmpeg are in it, off screen through
@@ -150,8 +151,8 @@ SPEED_NODES=1 SPEED_WALLTIME=04:00:00 apptainer/submit_slurm.sh -- \
 Or as a step of the run's post-processing, `movie:FIELD` of `post_case.sh`,
 in the one-node job after SPEED's: `RUN_DIR/movie_FIELD/speed_high_FIELD.mp4`
 (log in `movie_FIELD.log`), the scene `SPEED_MOVIE` (default `scene`, relative
-to the repository); `movie:FIELD:train` is the movie without the field, in
-`movie_FIELD_train/`. Each movie with the field takes hours: give that job the walltime.
+to the repository); `movie:train` is the movie of the train alone, in
+`movie_train/`. Each movie with the field takes hours: give that job the walltime.
 
 ```bash
 SPEED_NODES=20 SPEED_POST="monitors surface movie:Vel_x movie:Vel_z" SPEED_POST_WALLTIME=24:00:00 \
